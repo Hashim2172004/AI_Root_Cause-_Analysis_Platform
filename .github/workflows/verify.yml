@@ -1,0 +1,111 @@
+name: Verify and package
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '21 4 * * 1'
+permissions:
+  contents: read
+jobs:
+  secrets:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan history and working tree
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz -o scanner.tgz
+          echo '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  scanner.tgz' | sha256sum -c -
+          tar -xzf scanner.tgz gitleaks
+          cd "$GITHUB_WORKSPACE"
+          "$RUNNER_TEMP/gitleaks" git --redact --log-opts=--all .
+          "$RUNNER_TEMP/gitleaks" dir --redact .
+  tests:
+    needs: secrets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.12.6'
+          enable-cache: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Audit both lockfiles
+        run: |
+          uv audit --locked
+          npm --prefix apps/web audit
+      - name: Build and test dashboard
+        run: |
+          npm --prefix apps/web ci
+          npm --prefix apps/web run build
+          npm --prefix apps/web test
+      - name: Test API, models, retrieval and investigations
+        run: |
+          uv sync --locked
+          .venv/bin/ruff check apps db scripts deploy tests
+          .venv/bin/ruff format --check apps db scripts deploy tests
+          .venv/bin/python scripts/models.py
+          PG_BIN="$(pg_config --bindir)" .venv/bin/python scripts/local_db.py
+          .venv/bin/python -m pytest -q
+  image:
+    needs: tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.12.6'
+          enable-cache: false
+      - name: Validate Compose and build
+        run: |
+          uv sync --locked --no-dev --python 3.13
+          .venv/bin/python scripts/models.py
+          .venv/bin/python deploy/prepare.py
+          docker compose config --quiet
+          docker compose build api
+          docker compose pull postgres redis qdrant prometheus edge
+      - name: Smoke test the isolated stack
+        run: |
+          docker compose up -d --wait --no-build --pull never --wait-timeout 180
+          .venv/bin/python deploy/smoke.py
+      - name: Scan every deployed image for fixable high and critical vulnerabilities
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz -o trivy.tgz
+          echo 'c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6  trivy.tgz' | sha256sum -c -
+          tar -xzf trivy.tgz trivy
+          cd "$GITHUB_WORKSPACE"
+          docker compose config --images | sort -u > "$RUNNER_TEMP/images"
+          failed=0
+          while read -r image; do
+            "$RUNNER_TEMP/trivy" image --image-src docker --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$image" || failed=1
+          done < "$RUNNER_TEMP/images"
+          exit "$failed"
+      - name: Package tested image for a tagged release
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        run: docker save rootscope:local | gzip > "$RUNNER_TEMP/rootscope.tar.gz"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: rootscope-${{ github.sha }}
+          path: ${{ runner.temp }}/rootscope.tar.gz
+          retention-days: 7
+      - if: always()
+        run: docker compose down

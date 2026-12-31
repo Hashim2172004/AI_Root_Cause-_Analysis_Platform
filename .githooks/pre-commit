@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+if command -v gitleaks >/dev/null 2>&1; then
+    exec gitleaks git --pre-commit --staged --redact --no-banner
+elif [ -x .local/tools/gitleaks/gitleaks.exe ]; then
+    exec .local/tools/gitleaks/gitleaks.exe git --pre-commit --staged --redact --no-banner
+fi
+echo "Gitleaks is required. See SECURITY.md." >&2
+exit 1

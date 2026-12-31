@@ -1,0 +1,162 @@
+name: rootscope
+
+x-app: &app
+  image: rootscope:${RCA_TAG:-local}
+  init: true
+  read_only: true
+  tmpfs: ["/tmp:size=128m,mode=1777"]
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  networks: [backend]
+  volumes:
+    - ./.local/deployment/models:/models:ro
+  environment: &env
+    RCA_ENV: production
+    PG_PASSWORD_FILE: /run/secrets/pg_password
+    QDRANT_KEY_FILE: /run/secrets/qdrant
+    RCA_MINILM_PATH: /models/embed
+    RCA_RERANKER_PATH: /models/rerank
+
+services:
+  postgres:
+    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    entrypoint: ["/bin/sh", "/etc/rca/postgres.sh"]
+    restart: unless-stopped
+    networks: [backend]
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/secrets/admin
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    secrets: [admin, owner, api, postgres_cert, postgres_key]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./deploy/postgres.sh:/etc/rca/postgres.sh:ro
+      - ./deploy/pg_hba.conf:/etc/rca/pg_hba.conf:ro
+      - ./deploy/init.sh:/docker-entrypoint-initdb.d/01-roles.sh:ro
+    healthcheck:
+      test: ["CMD","pg_isready","-h","127.0.0.1","-U","postgres","-d","postgres"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+
+  redis:
+    image: redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    restart: unless-stopped
+    networks: [backend]
+    command: ["redis-server","/run/secrets/redis_conf","--port","0","--tls-port","6379","--tls-cert-file","/run/secrets/redis_cert","--tls-key-file","/run/secrets/redis_key","--tls-ca-cert-file","/run/secrets/ca","--tls-auth-clients","no"]
+    secrets: [redis_conf, redis, ca, redis_cert, redis_key]
+    tmpfs: [/data]
+    healthcheck:
+      test: ["CMD-SHELL", 'REDISCLI_AUTH="$$(cat /run/secrets/redis)" redis-cli --tls --cacert /run/secrets/ca --sni redis -h redis ping | grep -q PONG']
+      interval: 10s
+      timeout: 4s
+      retries: 6
+
+  qdrant:
+    image: qdrant/qdrant:v1.21.0@sha256:2cbc4543e574deb7df55e41eea0acfe577765ed5c3eebd850e9b6000466aeb23
+    restart: unless-stopped
+    networks: [backend]
+    secrets: [qdrant_cert, qdrant_key]
+    volumes:
+      - vectors:/qdrant/storage
+      - ./.local/deployment/secrets/production.yaml:/qdrant/config/production.yaml:ro
+    environment:
+      RUN_MODE: production
+      QDRANT__SERVICE__ENABLE_TLS: "true"
+      QDRANT__TLS__CERT: /run/secrets/qdrant_cert
+      QDRANT__TLS__KEY: /run/secrets/qdrant_key
+      QDRANT__TELEMETRY_DISABLED: "true"
+
+  migrate:
+    <<: *app
+    command: ["python","-m","alembic","upgrade","head"]
+    secrets:
+      - source: owner
+        target: pg_password
+      - ca
+      - qdrant
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  api:
+    <<: *app
+    build: .
+    command: ["python","-m","uvicorn","apps.api.main:app","--host","0.0.0.0","--no-proxy-headers","--no-access-log","--limit-concurrency","64","--ssl-certfile","/run/secrets/api_cert","--ssl-keyfile","/run/secrets/api_key"]
+    restart: unless-stopped
+    networks: [backend, frontend, monitoring]
+    environment:
+      <<: *env
+      REDIS_PASSWORD_FILE: /run/secrets/redis
+    secrets:
+      - source: api
+        target: pg_password
+      - ca
+      - api_cert
+      - api_key
+      - redis
+      - qdrant
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+      qdrant: {condition: service_started}
+    healthcheck:
+      test: ["CMD","python","-c","import ssl, urllib.request; urllib.request.urlopen('https://api:8000/health/ready',context=ssl.create_default_context(cafile='/run/secrets/ca'),timeout=15)"]
+      start_period: 45s
+      interval: 15s
+      timeout: 18s
+      retries: 5
+
+  edge:
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    restart: unless-stopped
+    environment:
+      RCA_DOMAIN: ${RCA_DOMAIN:-localhost}
+    networks: [frontend, internet]
+    secrets: [ca]
+    ports:
+      - "${RCA_BIND:-127.0.0.1}:${RCA_HTTPS_PORT:-8443}:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - certs:/data
+    depends_on:
+      api: {condition: service_healthy}
+
+  prometheus:
+    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
+    restart: unless-stopped
+    networks: [monitoring]
+    secrets: [ca, prometheus_cert, prometheus_key]
+    command: ["--config.file=/etc/prometheus/prometheus.yml","--web.config.file=/etc/prometheus/web.yml","--storage.tsdb.path=/prometheus","--storage.tsdb.retention.time=15d","--storage.tsdb.retention.size=2GB"]
+    volumes:
+      - ./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/web.yml:/etc/prometheus/web.yml:ro
+      - ./deploy/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - metrics:/prometheus
+
+networks:
+  frontend: {internal: true}
+  backend: {internal: true}
+  monitoring: {internal: true}
+  internet: {}
+volumes:
+  pgdata: {}
+  vectors: {}
+  certs: {}
+  metrics: {}
+secrets:
+  ca: {file: ./.local/deployment/tls/ca.crt}
+  postgres_cert: {file: ./.local/deployment/tls/postgres.crt}
+  postgres_key: {file: ./.local/deployment/tls/postgres.key}
+  redis_cert: {file: ./.local/deployment/tls/redis.crt}
+  redis_key: {file: ./.local/deployment/tls/redis.key}
+  qdrant_cert: {file: ./.local/deployment/tls/qdrant.crt}
+  qdrant_key: {file: ./.local/deployment/tls/qdrant.key}
+  api_cert: {file: ./.local/deployment/tls/api.crt}
+  api_key: {file: ./.local/deployment/tls/api.key}
+  prometheus_cert: {file: ./.local/deployment/tls/prometheus.crt}
+  prometheus_key: {file: ./.local/deployment/tls/prometheus.key}
+  admin: {file: ./.local/deployment/secrets/admin}
+  owner: {file: ./.local/deployment/secrets/owner}
+  api: {file: ./.local/deployment/secrets/api}
+  redis: {file: ./.local/deployment/secrets/redis}
+  redis_conf: {file: ./.local/deployment/secrets/redis.conf}
+  qdrant: {file: ./.local/deployment/secrets/qdrant}

@@ -1,0 +1,18 @@
+groups:
+  - name: rootscope
+    rules:
+      - alert: ApiUnavailable
+        expr: up{job="rootscope"} == 0
+        for: 1m
+        annotations:
+          summary: RootScope metrics endpoint is down
+      - alert: DependenciesUnavailable
+        expr: rca_ready == 0
+        for: 1m
+        annotations:
+          summary: Check Postgres, Redis, Qdrant and model files
+      - alert: ApiServerErrors
+        expr: sum(increase(rca_http_requests_total{status=~"5.."}[5m])) >= 5
+        for: 1m
+        annotations:
+          summary: At least five server errors in five minutes

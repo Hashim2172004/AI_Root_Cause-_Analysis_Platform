@@ -1,0 +1,2 @@
+2026-12-28T09:00:00Z [INFO] Service started
+2026-12-28T09:00:10Z ERROR DNS timeout

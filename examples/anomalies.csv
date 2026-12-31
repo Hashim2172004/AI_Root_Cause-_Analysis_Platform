@@ -1,0 +1,21 @@
+timestamp,service,env,level,message,latency_ms,status_code
+2026-12-28T09:00:00Z,Checkout,production,INFO,Request completed,80,200
+2026-12-28T09:00:06Z,Checkout,production,INFO,Request completed,82,200
+2026-12-28T09:00:12Z,Checkout,production,INFO,Request completed,79,200
+2026-12-28T09:00:18Z,Checkout,production,INFO,Request completed,88,200
+2026-12-28T09:00:24Z,Checkout,production,INFO,Request completed,77,200
+2026-12-28T09:00:30Z,Checkout,production,INFO,Request completed,81,200
+2026-12-28T09:00:36Z,Checkout,production,INFO,Request completed,80,200
+2026-12-28T09:00:42Z,Checkout,production,INFO,Request completed,82,200
+2026-12-28T09:00:48Z,Checkout,production,INFO,Request completed,79,200
+2026-12-28T09:00:54Z,Checkout,production,INFO,Deployment completed version=1.8.2 health check,80,200
+2026-12-28T09:01:01Z,Checkout,production,INFO,Database pool at capacity request_id=txn-631,1580,200
+2026-12-28T09:01:03Z,Checkout,production,ERROR,Connection timeout request_id=txn-631,2000,503
+2026-12-28T09:01:06Z,Checkout,production,ERROR,Connection timeout request_id=txn-632,2000,503
+2026-12-28T09:01:10Z,Checkout,production,ERROR,Connection timeout request_id=txn-633,2000,503
+2026-12-28T09:01:12Z,Checkout,production,CRITICAL,Database pool exhausted,,500
+2026-12-28T09:02:01Z,Checkout,production,WARN,Retry queue growing,,
+2026-12-28T09:02:02Z,Checkout,production,WARN,Retry queue growing,,
+2026-12-28T09:02:03Z,Checkout,production,WARN,Retry queue growing,,
+2026-12-28T09:02:04Z,Checkout,production,WARN,Retry queue growing,,
+2026-12-28T09:02:05Z,Checkout,production,WARN,Retry queue growing,,

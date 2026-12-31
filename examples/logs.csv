@@ -1,0 +1,4 @@
+timestamp,level,service,message
+2026-12-28T09:00:00Z,INFO,Checkout,Request received
+2026-12-28T09:00:04Z,ERROR,Checkout,"Database timeout, retrying"
+2026-12-28T09:00:10Z,WARN,Payments,High memory usage

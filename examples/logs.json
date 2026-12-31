@@ -1,0 +1,4 @@
+[
+  {"timestamp":"2026-12-28T09:00:00Z","service":"Auth","level":"warn","message":"Login failed"},
+  {"timestamp":"2026-12-28T09:00:01Z","service":"Gateway","level":"error","message":"HTTP 503"}
+]

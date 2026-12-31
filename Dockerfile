@@ -6,13 +6,13 @@ COPY apps/web/ ./
 ENV VITE_RCA_PRODUCTION=true
 RUN npm run build
 
-FROM python:3.13-slim-bookworm@sha256:e7eb637a371cde6969075753238611dfda78dc9eeea4b5790708ebf4f1addee7 AS deps
+FROM python:3.15-slim-bookworm@sha256:d774b04182cb28e408cc2857045ca7de23fcd4e813e901ea7c7038c0f43c8017 AS deps
 RUN pip install --no-cache-dir --timeout 120 uv==0.12.6
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN UV_HTTP_TIMEOUT=180 uv sync --locked --no-dev --no-install-project --no-cache
 
-FROM python:3.13-slim-bookworm@sha256:e7eb637a371cde6969075753238611dfda78dc9eeea4b5790708ebf4f1addee7
+FROM python:3.15-slim-bookworm@sha256:d774b04182cb28e408cc2857045ca7de23fcd4e813e901ea7c7038c0f43c8017
 WORKDIR /app
 # The runtime uses the locked virtual environment and needs no package installer.
 RUN /usr/local/bin/python -m pip uninstall --yes pip
